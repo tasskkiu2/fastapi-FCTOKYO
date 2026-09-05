@@ -1,13 +1,13 @@
 from fastapi import FastAPI
 from pydantic import BaseModel
+import joblib
 
 from fctokyo_modeling import train_ols, predict_match
 
 
 app = FastAPI()
 
-# 起動時に一度だけ学習
-metrics, model = train_ols()
+model = joblib.load("model.pkl")
 
 
 class MatchInput(BaseModel):
