@@ -1,50 +1,147 @@
-# FC東京ホームゲーム入場者数予測API
+# FC東京 ホームゲーム入場者数予測 API
 
-FC東京のホームゲームを対象に、過去の入場者数と試合条件から入場者数を予測するFastAPIアプリケーションです。予測モデルにはOLS（最小二乗法）を使用し、天候データは利用しません。
+FC東京のホームゲームを対象に、試合条件と直近の入場者数から観客動員を予測する **FastAPI ベースの予測API** です。
 
-アプリケーション起動時に`data/raw/J1_tokyo_home_2015-2024.csv`を読み込み、2015〜2023年のデータで学習します。2024年はホールドアウト評価に使用します。
+過去のJ1リーグのFC東京ホームゲームデータを用いて構築した **OLS（最小二乗法）モデル** を、API経由で呼び出せる形にしています。
 
-## 構成
+## Overview
+
+このプロジェクトでは、分析用に作成した観客動員予測モデルを整理し、学習済みモデルを `model.pkl` として保存したうえで、FastAPIから推論できるようにしています。
 
 ```text
-main.py                    # FastAPIアプリケーションとPOST /predict
-fctokyo_modeling.py        # 前処理、特徴量作成、OLS学習、評価、予測
-requirements.txt           # モデル実行に必要なPythonパッケージ
-tests/                     # 履歴特徴量と予測入力のテスト
-predict.ipynb              # 予測・分析用Notebook
-data/raw/                  # 入力CSV（ローカルデータ）
+JSON request
+    ↓
+FastAPI
+    ↓
+predict_match()
+    ↓
+OLS model (model.pkl)
+    ↓
+JSON response
 ```
 
-CSVは`.gitignore`の`*.csv`でGit管理対象外です。新しい環境で実行する場合は、同じパスに`J1_tokyo_home_2015-2024.csv`を用意してください。
+API起動時には再学習せず、リポジトリに含まれる学習済みモデル `model.pkl` を読み込みます。
 
-## セットアップ
+## Features
 
-Python 3.10以降を想定しています。
+予測には主に以下の特徴量を使用します。
+
+- 対戦相手
+- 土日祝フラグ
+- 国立競技場フラグ
+- コロナ禍ダミー（2020・2021年）
+- 直前3ホームゲームの平均入場者数
+
+直近入場者数の特徴量は、
+
+```python
+shift(1).rolling(3).mean()
+```
+
+として作成しており、予測対象試合自身や未来の試合の入場者数が混入しないようにしています。
+
+天候、スコア、キックオフ時刻は使用していません。
+
+## Project Structure
+
+```text
+fastapi-FCTOKYO/
+├── main.py                # FastAPIアプリケーション
+├── fctokyo_modeling.py    # 前処理・学習・予測ロジック
+├── model.pkl              # 学習済みOLSモデル
+├── predict.ipynb          # 予測確認用Notebook
+├── requirements.txt       # Python依存パッケージ
+├── tests/                 # テストコード
+└── .gitignore
+```
+
+## Setup
+
+リポジトリをクローンします。
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate       # Windows: .venv\\Scripts\\activate
-pip install -r requirements.txt
-pip install fastapi uvicorn
+git clone https://github.com/tasskkiu2/fastapi-FCTOKYO.git
+cd fastapi-FCTOKYO
 ```
 
-`requirements.txt`にはモデル実行用の`numpy`、`pandas`、`scikit-learn`、`statsmodels`が定義されています。APIを起動する場合は`fastapi`と`uvicorn`も必要です。
+仮想環境を作成して有効化します。
 
-## APIの起動
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+必要なパッケージをインストールします。
+
+```bash
+pip install -r requirements.txt
+```
+
+## Run API
+
+FastAPIの開発サーバーを起動します。
+
+```bash
+fastapi dev main.py
+```
+
+または、
 
 ```bash
 uvicorn main:app --reload
 ```
 
-起動後、Swagger UI（<http://127.0.0.1:8000/docs>）またはOpenAPI JSON（<http://127.0.0.1:8000/openapi.json>）を利用できます。
+起動後、Swagger UIを利用できます。
 
-## 予測リクエスト
+```text
+http://127.0.0.1:8000/docs
+```
 
-`POST /predict`に、対戦相手、休日・国立競技場フラグ、直前3ホーム試合の入場者数、シーズンをJSONで渡します。
+Swagger UIから `POST /predict` を直接試すことができます。
+
+## API
+
+### POST /predict
+
+FC東京ホームゲーム1試合の予測入場者数を返します。
+
+#### Request
+
+```json
+{
+  "opponent": "浦和",
+  "is_holiday": true,
+  "is_national": false,
+  "previous_attendances": [25000, 28000, 30000],
+  "season": 2024
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `opponent` | string | 対戦相手 |
+| `is_holiday` | boolean | 土日祝の場合 `true` |
+| `is_national` | boolean | 国立競技場開催の場合 `true` |
+| `previous_attendances` | array | 直前3ホームゲームの入場者数 |
+| `season` | integer | 対象シーズン |
+
+`previous_attendances` は、古い試合から新しい試合の順に3件指定します。
+
+#### Response
+
+```json
+{
+  "predicted_attendance": 28642
+}
+```
+
+## curl Example
+
+Swagger UIを使わず、ターミナルからリクエストを送ることもできます。
 
 ```bash
-curl -X POST http://127.0.0.1:8000/predict \\
-  -H 'Content-Type: application/json' \\
+curl -X POST "http://127.0.0.1:8000/predict" \
+  -H "Content-Type: application/json" \
   -d '{
     "opponent": "浦和",
     "is_holiday": true,
@@ -54,59 +151,73 @@ curl -X POST http://127.0.0.1:8000/predict \\
   }'
 ```
 
-レスポンス例:
+## Model
 
-```json
-{
-  "predicted_attendance": 28642
-}
+予測モデルには `statsmodels` のOLSを使用しています。
+
+モデル構築時は2015〜2023年を学習データ、2024年をホールドアウトデータとして評価する構成です。
+
+`fctokyo_modeling.py` には以下の処理を分離しています。
+
+- データ読み込み
+- 基本特徴量の生成
+- 時系列特徴量の生成
+- 特徴量行列の作成
+- 学習 / テスト分割
+- OLS学習
+- 評価
+- 1試合単位の予測
+
+APIではこれらを毎回実行するのではなく、保存済みの `model.pkl` を読み込んで推論のみ行います。
+
+## Retraining
+
+モデルを再学習する場合は、以下のCSVをローカルに配置する必要があります。
+
+```text
+data/raw/J1_tokyo_home_2015-2024.csv
 ```
 
-`previous_attendances`には、対象試合より前に行われたFC東京ホーム試合の入場者数を古い順に3件指定してください。件数が3件でない場合、負数・`NaN`を含む場合、学習時に認識されていない対戦相手を指定した場合はエラーになります。
+CSVファイルは `.gitignore` の `*.csv` によりGit管理対象外です。
 
-## モデルの特徴量
-
-- 対戦相手のダミー変数（基準チームは京都）
-- コロナ禍ダミー（2020・2021年）
-- 国立競技場フラグ
-- 土日祝フラグ（元データの試合日表記から判定）
-- 直前3ホーム試合の平均入場者数
-- 定数項
-
-移動平均は日付順に`shift(1).rolling(3).mean()`で計算します。対象試合自身や未来の試合の結果は含めず、シーズンをまたいで直前のホーム試合を使用します。スコア、キックオフ時刻、天候は使用しません。
-
-## コマンドラインでの学習・評価
+データを配置した状態で、
 
 ```bash
 python fctokyo_modeling.py
 ```
 
-2015〜2023年を学習データ、2024年をテストデータとして、R²とRMSEを表示します。評価値はデータや環境により変わるため、固定の性能保証値ではありません。
+を実行すると、2024年ホールドアウトに対する R² と RMSE を確認できます。
 
-## テスト
+## Test
 
 ```bash
 python -B -m unittest discover -s tests -v
 ```
 
-テストでは、履歴特徴量が未来の入場者数に影響されないこと、学習・テスト期間の分割、予測値の整合性、不正な入力の拒否、天候特徴量を使用していないことを確認します。
+テストでは主に、
 
-## Pythonから直接利用する場合
+- 時系列特徴量への未来情報の混入防止
+- 学習期間とテスト期間の分割
+- 予測値の整合性
+- 不正な入力の拒否
+- 天候特徴量を使用していないこと
 
-```python
-from fctokyo_modeling import predict_match, train_ols
+を確認します。
 
-metrics, model = train_ols()
-attendance = predict_match(
-    model,
-    opponent="浦和",
-    is_holiday=True,
-    is_national=False,
-    previous_attendances=[25000, 28000, 30000],
-    season=2024,
-)
+## Notes
 
-print(f"予測入場者数: {attendance:,.0f} 人")
-```
+- 予測値はOLSモデルの生の出力です。
+- スタジアム収容人数による上限制約は行っていません。
+- 学習時に存在しない対戦相手は `predict_match()` で拒否します。
+- APIは学習済みモデルの推論用途を想定しています。
 
-`train_ols()`は、モデルと2024年ホールドアウトの`ModelResult`を返します。予測値はOLSの生の出力であり、会場の収容人数による上限処理は行いません。
+## Tech Stack
+
+- Python
+- FastAPI
+- Pydantic
+- pandas
+- NumPy
+- statsmodels
+- scikit-learn
+- joblib
